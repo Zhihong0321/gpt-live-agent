@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { MAIN, readTenants, tenantConfig, tenantDir } from './tenants.mjs';
+import { runMaintenance } from './maintenance.mjs';
 
 // One instance owns the volume and its linked WhatsApp identity.
 process.umask(0o077);
@@ -56,6 +57,8 @@ const configPath = join(data, 'railway.config.json');
 writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
 const env = { ...process.env, WACALLS_MEDIA_SECRET_FILE: media, BACKEND_REQUEST_TOKEN_FILE: request, BACKEND_EVENT_SIGNING_KEY_FILE: signing, EXAMPLE_BACKEND_DATABASE: join(data, 'backend.sqlite'), EXAMPLE_BACKEND_PORT: String(backendPort), EXAMPLE_BACKEND_MODE: 'simulation' };
 delete env.ELEVENLABS_API_KEY;
+// One-time operator maintenance (only if /data/maintenance.json exists), while the main bridge is still offline.
+runMaintenance(data, configPath, { log: line => console.error(line) });
 // Users: main always, plus every entry in /data/tenants.json (added with scripts/tenant-add.mjs).
 const tenantsFile = join(data, 'tenants.json');
 const routesFile = join(data, 'front-routes.json');
