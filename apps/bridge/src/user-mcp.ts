@@ -168,7 +168,7 @@ Make the login header value: \`Basic \` + base64 of \`username:password\`.
 
 Claude Code (run in the user's project folder):
 \`\`\`
-claude mcp add --transport http --scope project voxdock ${mcp} --header "Authorization: Basic <code>"
+claude mcp add --transport http voxdock ${mcp} --header "Authorization: Basic <code>"
 \`\`\`
 MCP tools added during a session appear only in a **new** session. Tell the user to start a new session (or restart their AI app) and continue from step 3 there.
 
