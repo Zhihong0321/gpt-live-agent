@@ -137,4 +137,62 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
       }
     },
   });
+
+  // Start page for the user's AI agent: one URL that explains everything. Public, holds no secrets.
+  app.get('/start', async (_request, reply) => reply.header('content-type', 'text/markdown; charset=utf-8').header('cache-control', 'no-store')
+    .header('x-robots-tag', 'noindex').send(startPage(options)));
+}
+
+export function startPage(options: { dataDirectory: string; publicOrigin: string }): string {
+  const isUser = basename(dirname(options.dataDirectory)) === 'users';
+  const id = isUser ? basename(options.dataDirectory) : 'main';
+  const base = `${options.publicOrigin}/u/${id}`;
+  const mcp = `${base}/mcp`;
+  const console = isUser ? base : `${options.publicOrigin}/console/`;
+  return `# VoxDock setup for your AI agent (user: ${id})
+
+You are an AI agent helping a VoxDock user. VoxDock makes real WhatsApp phone calls with an AI voice agent.
+Follow these steps in order. Talk to the user in plain, short sentences.
+
+## 1. Get the login
+Ask the user for their VoxDock **username** and **password** if they have not given them. Keep them private: never post them anywhere else.
+
+Make the login header value: \`Basic \` + base64 of \`username:password\`.
+- PowerShell: \`[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('USERNAME:PASSWORD'))\`
+- bash: \`printf '%s' 'USERNAME:PASSWORD' | base64\`
+
+## 2. Connect the MCP server
+- MCP URL: ${mcp}
+- Transport: streamable HTTP
+- Header: \`Authorization: Basic <code from step 1>\`
+
+Claude Code (run in the user's project folder):
+\`\`\`
+claude mcp add --transport http --scope project voxdock ${mcp} --header "Authorization: Basic <code>"
+\`\`\`
+MCP tools added during a session appear only in a **new** session. Tell the user to start a new session (or restart their AI app) and continue from step 3 there.
+
+Other MCP hosts: add an HTTP MCP server with the URL and header above in their MCP settings.
+
+Check the login works without waiting for a restart (should answer HTTP 200 with server name "voxdock-user"):
+\`\`\`
+curl -s -X POST ${mcp} -H "Authorization: Basic <code>" -H "content-type: application/json" -H "accept: application/json, text/event-stream" -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"setup","version":"1"}}}'
+\`\`\`
+HTTP 401 means the username or password is wrong. HTTP 429 means too many wrong tries: wait one minute.
+
+## 3. Finish setup with setup_status
+Run the \`setup_status\` tool. Repeat until it says \`"ready_to_call": true\`.
+- Steps marked "you (on your phone, in the console)": tell the user exactly what to do (the tool gives the words and the console link: ${console}). Wait for them to say it is done, then run \`setup_status\` again.
+- Steps marked "your AI can do this": do them yourself with \`update_settings\`.
+
+## 4. First test call
+When \`ready_to_call\` is true:
+1. Ask the user for one phone number they can answer now (with country code, for example +60123456789).
+2. Place one call with \`call_number\`. Only when the user asked; never call anyone else.
+3. Follow it with \`get_call\` every few seconds until it ends. Then show the conversation with \`get_call_script\`.
+4. Never redial automatically. If a result is unclear, ask the user.
+
+## Other tools
+\`whoami\`, \`get_settings\`, \`update_settings\`, \`list_calls\`, \`get_call\`, \`get_call_script\`, \`end_call\`, \`whatsapp_status\`, \`usage\`, \`get_agent_prompt\`, \`update_agent_prompt\`, \`list_prompt_history\`, \`restore_prompt\`.
+`;
 }

@@ -81,7 +81,7 @@ export async function createBridgeServer(options: BridgeServerOptions) {
     // The call scripts page checks its own access key and cookie.
     if (route === '/scripts' || route.startsWith('/scripts/')) return;
     // The user MCP checks the console username and password itself.
-    if (route === '/mcp' && options.console?.account) return;
+    if ((route === '/mcp' || route === '/start') && options.console?.account) return;
     // The ElevenLabs keys page (main bridge only) checks its own sign-in.
     if (keysAdmin && (route === '/admin' || route.startsWith('/admin/keys/'))) return;
     const authorization = request.headers.authorization ?? '';

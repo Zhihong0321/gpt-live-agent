@@ -142,3 +142,17 @@ it('never reads or changes the shared default agent', async () => {
   expect((await tool('update_agent_prompt', { prompt: 'x' })).data).toMatchObject({ changed: false });
   expect(calls.filter(u => u.includes('elevenlabs'))).toEqual([]);
 });
+
+it('start page: public, names the user MCP URL and console, never contains a secret', async () => {
+  const { app, dir } = await setup();
+  const page = await app.inject({ url: '/start' });
+  expect(page.statusCode).toBe(200);
+  expect(page.headers['content-type']).toContain('text/markdown');
+  expect(page.body).toContain('https://example.test/u/main/mcp');
+  expect(page.body).toContain('setup_status');
+  expect(page.body).not.toContain('c'.repeat(64));
+  const { startPage } = await import('./user-mcp.js');
+  const user = startPage({ dataDirectory: join(dir, 'users', 'user001'), publicOrigin: 'https://example.test' });
+  expect(user).toContain('https://example.test/u/user001/mcp');
+  expect(user).toContain('console link: https://example.test/u/user001');
+});
