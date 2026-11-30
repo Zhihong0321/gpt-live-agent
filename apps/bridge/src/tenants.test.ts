@@ -52,6 +52,7 @@ describe('tenantConfig', () => {
       security: { control_token_file: '/data/users/alice/control.token' },
       channels: { ...mainConfig.channels, whatsapp: { ...mainConfig.channels.whatsapp, account_ref: 'wa-alice' } },
       live: { ...mainConfig.live, elevenlabs: { agent_ids: { telegram: 'agent_t', whatsapp: 'agent_a' } } },
+      records: { transcript_retention_days: 7 },
     });
     expect(mainConfig.service.listen).toBe('127.0.0.1:18100');
     expect(() => parseConfig(config)).not.toThrow();

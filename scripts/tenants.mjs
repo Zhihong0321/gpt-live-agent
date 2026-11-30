@@ -42,6 +42,8 @@ export function tenantConfig(mainConfig, tenant, { listen, dataDir, controlToken
   config.service = { ...config.service, listen, data_dir: dataDir };
   config.security = { ...config.security, control_token_file: controlTokenFile };
   config.channels.whatsapp = { ...config.channels.whatsapp, account_ref: `wa-${tenant.id}` };
+  // Call scripts need conversation text: a new user keeps it 7 days (the owner's setting), never 0.
+  config.records = { ...config.records, transcript_retention_days: Math.max(Number(config.records?.transcript_retention_days) || 0, 7) };
   if (tenant.agent_id_whatsapp)
     config.live.elevenlabs = { ...config.live.elevenlabs, agent_ids: { ...config.live.elevenlabs.agent_ids, whatsapp: tenant.agent_id_whatsapp } };
   return config;

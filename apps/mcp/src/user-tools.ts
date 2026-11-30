@@ -34,6 +34,7 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
   const paired = Array.isArray(wa?.targets) && wa!.targets.length > 0;
   const waOn = isRecord(settings.whatsapp) && settings.whatsapp.enabled === true;
   const callingOn = isRecord(settings.calling) && settings.calling.enabled === true;
+  const transcriptsOn = isRecord(settings.records) && Number(settings.records.transcript_retention_days) > 0;
   const ready = wa?.ready === true && callingOn && !paused && calling.accepting_calls !== false;
   const steps: SetupStep[] = [
     { step: 1, name: "Link the WhatsApp that makes the calls", done: linked, who: "you (on your phone, in the console)",
@@ -42,13 +43,16 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
       how: `Not needed to call leads. Only if you also want VoxDock to call you: same window, step 2 "Pair your number", with a second WhatsApp number.` },
     { step: 3, name: "Turn on WhatsApp", done: waOn, who: "your AI can do this", how: `update_settings with {"whatsapp":{"enabled":true}} (or console Settings).` },
     { step: 4, name: "Turn on calling", done: callingOn, who: "your AI can do this", how: `update_settings with {"calling":{"enabled":true}} (or console Settings → Calling & limits).` },
+    { step: 6, name: "Keep call scripts (conversation text)", done: transcriptsOn, optional: true, who: "your AI can do this",
+      how: `update_settings with {"records":{"transcript_retention_days":7}}. Without it, get_call_script and the console Call scripts page stay empty.` },
     { step: 5, name: "Calling not paused", done: !paused, who: "your AI can do this",
       how: `Run resume_calling (or console Overview → Resume). It works when no call is running or unclear${calling.resume_blocked_reason ? `; right now it says: ${String(calling.resume_blocked_reason)}` : ""}.` },
   ];
+  steps.sort((a, b) => a.step - b.step);
   const next = steps.find(s => !s.done && !s.optional);
   const status: SetupStatus = {
     ready_to_call: ready, console: link, steps,
-    next_step: ready ? "Setup is complete: call_number can place calls."
+    next_step: ready ? `Setup is complete: call_number can place calls.${transcriptsOn ? "" : " Recommended: step 6, so call scripts are kept."}`
       : next ? `Step ${next.step}: ${next.name}. ${next.who === "your AI can do this" ? "Your AI can do this now." : "Needs the user's phone; tell the user the steps below."}`
       : "All steps look done but WhatsApp is not ready yet: wait a minute and check again; if it stays not ready, open Connections in the console.",
   };
