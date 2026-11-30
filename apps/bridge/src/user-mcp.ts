@@ -194,6 +194,6 @@ When \`ready_to_call\` is true:
 4. Never redial automatically. If a result is unclear, ask the user.
 
 ## Other tools
-\`whoami\`, \`get_settings\`, \`update_settings\`, \`list_calls\`, \`get_call\`, \`get_call_script\`, \`end_call\`, \`whatsapp_status\`, \`usage\`, \`get_agent_prompt\`, \`update_agent_prompt\`, \`list_prompt_history\`, \`restore_prompt\`.
+\`whoami\`, \`resume_calling\`, \`get_settings\`, \`update_settings\`, \`list_calls\`, \`get_call\`, \`get_call_script\`, \`end_call\`, \`whatsapp_status\`, \`usage\`, \`get_agent_prompt\`, \`update_agent_prompt\`, \`list_prompt_history\`, \`restore_prompt\`.
 `;
 }

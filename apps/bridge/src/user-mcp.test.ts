@@ -67,7 +67,7 @@ it('lists the user tools and answers whoami, calls, usage and settings', async (
   const list = await mcp('tools/list', {});
   expect(list.status).toBe(200);
   const names = list.json.result.tools.map((t: { name: string }) => t.name).sort();
-  expect(names).toEqual(['call_number', 'end_call', 'get_agent_prompt', 'get_call', 'get_call_script', 'get_settings', 'list_calls', 'list_prompt_history', 'restore_prompt', 'setup_status', 'update_agent_prompt', 'update_settings', 'usage', 'whatsapp_status', 'whoami']);
+  expect(names).toEqual(['call_number', 'end_call', 'get_agent_prompt', 'get_call', 'get_call_script', 'get_settings', 'list_calls', 'list_prompt_history', 'restore_prompt', 'resume_calling', 'setup_status', 'update_agent_prompt', 'update_settings', 'usage', 'whatsapp_status', 'whoami']);
   const me = await tool('whoami');
   expect(me.data).toMatchObject({ username: 'user001', agent_id: 'agent_own', shared_default_agent: false });
   expect((await tool('list_calls')).isError).toBe(false);
@@ -94,7 +94,7 @@ it('setup_status lists each step, who does it and the console link; whoami says 
   const s = await tool('setup_status');
   expect(s.isError).toBe(false);
   expect(s.data.ready_to_call).toBe(false);
-  expect(s.data.steps.map((x: { name: string }) => x.name)).toEqual(['Link the WhatsApp that makes the calls', 'Pair a receiving number (optional)', 'Turn on WhatsApp', 'Turn on calling']);
+  expect(s.data.steps.map((x: { name: string }) => x.name)).toEqual(['Link the WhatsApp that makes the calls', 'Pair a receiving number (optional)', 'Turn on WhatsApp', 'Turn on calling', 'Calling not paused']);
   expect(s.data.steps[0].how).toContain('https://example.test/console/');
   expect(s.data.next_step).toContain('Step 1');
   // Settings cannot be read in this test bridge: written on the answer, not hidden.

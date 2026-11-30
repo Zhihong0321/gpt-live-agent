@@ -9,7 +9,9 @@ export function createConsoleService(options: BridgeServerOptions) {
     if (options.management?.managing) return 'management_busy';
     if (!config.calling.enabled) return 'calling_disabled';
     if (store.listCalls().some(call => call.state !== 'ended')) return 'active_or_uncertain_call';
-    if (!options.onCallCreated || !config.targets.some(target => target.enabled && config.channels[target.channel].enabled && ready.has(target.channel))) return 'adapter_not_ready';
+    // Ready means a paired receiving number is connected, or (for calling leads) the linked WhatsApp is connected without one.
+    const outgoingOnly = !!config.visitor_calls && config.channels.whatsapp.enabled && ready.has('whatsapp');
+    if (!options.onCallCreated || (!outgoingOnly && !config.targets.some(target => target.enabled && config.channels[target.channel].enabled && ready.has(target.channel)))) return 'adapter_not_ready';
     return null;
   };
   return {

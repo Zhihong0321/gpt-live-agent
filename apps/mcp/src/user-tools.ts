@@ -20,10 +20,13 @@ export interface SetupStatus { ready_to_call: boolean; console: string; next_ste
 /** Plain setup steps from the same data the console shows. Never throws: a read problem is written on the answer. */
 export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
   const link = ops.consoleUrl();
-  const [connections, configuration] = await Promise.all([
+  const [connections, configuration, control] = await Promise.all([
     ops.request("GET", "/v1/console/connections").catch(() => ({ status: 0, body: undefined })),
     ops.request("GET", "/v1/console/settings/configuration").catch(() => ({ status: 0, body: undefined })),
+    ops.request("GET", "/v1/console/control/status").catch(() => ({ status: 0, body: undefined })),
   ]);
+  const calling = isRecord(control.body) && isRecord(control.body.calling) ? control.body.calling : {};
+  const paused = calling.paused === true;
   const channels = isRecord(connections.body) && Array.isArray(connections.body.channels) ? connections.body.channels : [];
   const wa = channels.find((c: unknown) => isRecord(c) && c.channel === "whatsapp") as Record<string, unknown> | undefined;
   const settings = isRecord(configuration.body) && isRecord(configuration.body.settings) ? configuration.body.settings : {};
@@ -31,7 +34,7 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
   const paired = Array.isArray(wa?.targets) && wa!.targets.length > 0;
   const waOn = isRecord(settings.whatsapp) && settings.whatsapp.enabled === true;
   const callingOn = isRecord(settings.calling) && settings.calling.enabled === true;
-  const ready = wa?.ready === true && callingOn;
+  const ready = wa?.ready === true && callingOn && !paused && calling.accepting_calls !== false;
   const steps: SetupStep[] = [
     { step: 1, name: "Link the WhatsApp that makes the calls", done: linked, who: "you (on your phone, in the console)",
       how: `Open ${link} and sign in. Connections → Configure WhatsApp → Connect WhatsApp. On the phone whose WhatsApp will make the calls: WhatsApp → Linked devices → Link a device → scan the QR code.` },
@@ -39,6 +42,8 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
       how: `Not needed to call leads. Only if you also want VoxDock to call you: same window, step 2 "Pair your number", with a second WhatsApp number.` },
     { step: 3, name: "Turn on WhatsApp", done: waOn, who: "your AI can do this", how: `update_settings with {"whatsapp":{"enabled":true}} (or console Settings).` },
     { step: 4, name: "Turn on calling", done: callingOn, who: "your AI can do this", how: `update_settings with {"calling":{"enabled":true}} (or console Settings → Calling & limits).` },
+    { step: 5, name: "Calling not paused", done: !paused, who: "your AI can do this",
+      how: `Run resume_calling (or console Overview → Resume). It works when no call is running or unclear${calling.resume_blocked_reason ? `; right now it says: ${String(calling.resume_blocked_reason)}` : ""}.` },
   ];
   const next = steps.find(s => !s.done && !s.optional);
   const status: SetupStatus = {
@@ -47,7 +52,7 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
       : next ? `Step ${next.step}: ${next.name}. ${next.who === "your AI can do this" ? "Your AI can do this now." : "Needs the user's phone; tell the user the steps below."}`
       : "All steps look done but WhatsApp is not ready yet: wait a minute and check again; if it stays not ready, open Connections in the console.",
   };
-  if (connections.status !== 200 || configuration.status !== 200) status.problem = `Could not read everything (connections HTTP ${connections.status}, settings HTTP ${configuration.status}); steps may be incomplete.`;
+  if (connections.status !== 200 || configuration.status !== 200 || control.status !== 200) status.problem = `Could not read everything (connections HTTP ${connections.status}, settings HTTP ${configuration.status}, calling status HTTP ${control.status}); steps may be incomplete.`;
   return status;
 }
 
@@ -95,6 +100,10 @@ export function createUserMcpServer(ops: UserOps) {
     description: "Is this user ready to make calls? Lists each setup step (done or not), who does it (the user on their phone, or you), exactly how, and the user's console link. Run this first.",
     inputSchema: z.strictObject({}), annotations: read,
   }, () => run(() => setupStatus(ops)));
+  server.registerTool("resume_calling", {
+    description: "Resume calling after a pause (same rule as the console's Resume button: no call running or unclear). setup_status shows when calling is paused.",
+    inputSchema: z.strictObject({}), annotations: change,
+  }, () => api("POST", "/v1/console/control/resume"));
   server.registerTool("whoami", { description: "Who is signed in, which agent they use, and whether calling and WhatsApp are ready.", inputSchema: z.strictObject({}), annotations: read },
     () => run(async () => {
       const me = await ops.whoami();
