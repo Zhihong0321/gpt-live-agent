@@ -14,7 +14,7 @@ export interface UserOps {
   consoleUrl(): string;
 }
 
-export interface SetupStep { step: number; name: string; done: boolean; who: "you (on your phone, in the console)" | "your AI can do this"; how: string }
+export interface SetupStep { step: number; name: string; done: boolean; optional?: boolean; who: "you (on your phone, in the console)" | "your AI can do this"; how: string }
 export interface SetupStatus { ready_to_call: boolean; console: string; next_step: string; steps: SetupStep[]; problem?: string }
 
 /** Plain setup steps from the same data the console shows. Never throws: a read problem is written on the answer. */
@@ -35,12 +35,12 @@ export async function setupStatus(ops: UserOps): Promise<SetupStatus> {
   const steps: SetupStep[] = [
     { step: 1, name: "Link the WhatsApp that makes the calls", done: linked, who: "you (on your phone, in the console)",
       how: `Open ${link} and sign in. Connections → Configure WhatsApp → Connect WhatsApp. On the phone whose WhatsApp will make the calls: WhatsApp → Linked devices → Link a device → scan the QR code.` },
-    { step: 2, name: "Pair a receiving number", done: paired, who: "you (on your phone, in the console)",
-      how: `Same window, step 2 "Pair your number": follow the steps with a second WhatsApp number (not the one from step 1). This proves the link works before real calls.` },
+    { step: 2, name: "Pair a receiving number (optional)", done: paired, optional: true, who: "you (on your phone, in the console)",
+      how: `Not needed to call leads. Only if you also want VoxDock to call you: same window, step 2 "Pair your number", with a second WhatsApp number.` },
     { step: 3, name: "Turn on WhatsApp", done: waOn, who: "your AI can do this", how: `update_settings with {"whatsapp":{"enabled":true}} (or console Settings).` },
     { step: 4, name: "Turn on calling", done: callingOn, who: "your AI can do this", how: `update_settings with {"calling":{"enabled":true}} (or console Settings → Calling & limits).` },
   ];
-  const next = steps.find(s => !s.done);
+  const next = steps.find(s => !s.done && !s.optional);
   const status: SetupStatus = {
     ready_to_call: ready, console: link, steps,
     next_step: ready ? "Setup is complete: call_number can place calls."

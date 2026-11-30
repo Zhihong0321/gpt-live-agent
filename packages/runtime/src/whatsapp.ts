@@ -3,6 +3,7 @@ import { DialRejected, type VoiceDriver, type VoiceEvents } from './types.js';
 import { deadline } from './deadline.js';
 
 export interface WhatsAppOptions {
+  /** peerId is the receiving number; empty means none (only calls to leads' numbers, no incoming calls). */
   baseUrl: string; sessionId: string; peerId: string; mediaSecret: string;
   /** Allow `dial` to call numbers other than `peerId` (website visitors who asked for a call). */
   dynamicTargets?: boolean;
@@ -30,7 +31,7 @@ export async function createWhatsAppDriver(options: WhatsAppOptions, callbacks: 
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== '/') throw new Error('Invalid WaCalls origin');
   if (!options.sessionId || ['.', '..'].includes(options.sessionId) || options.sessionId.length > 200) throw new Error('Invalid session binding');
   if (options.mediaSecret.length < 32 || /[\r\n]/.test(options.mediaSecret)) throw new Error('Invalid media secret');
-  const targetPhone = whatsAppPhone(options.peerId);
+  const targetPhone = options.peerId ? whatsAppPhone(options.peerId) : undefined;
   const transport = options.fetch ?? fetch;
   const clientId = `voxdock:${options.sessionId}`;
   const streamAbort = new AbortController();

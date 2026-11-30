@@ -438,6 +438,11 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
       const peerId = target.peer_id ?? (target.peer_id_env ? env(target.peer_id_env) : undefined); if (!peerId) continue;
       await connectTarget(target, peerId);
     }
+    // No receiving number is needed to call leads: with visitor calls on and no WhatsApp receiving number,
+    // the linked WhatsApp starts on its own (outgoing calls only; incoming calls are not accepted).
+    const hasWhatsAppTarget = config.targets.some(t => t.channel === 'whatsapp' && t.enabled);
+    if (config.visitor_calls && config.channels.whatsapp.enabled && !hasWhatsAppTarget)
+      await connectTarget({ id: 'whatsapp-outgoing', channel: 'whatsapp', account_ref: config.channels.whatsapp.account_ref ?? 'whatsapp-owner', principal_ref: 'outgoing-only', enabled: true }, '');
   }
   const outbox = backend ? new OutboxWorker(backend, store, config.events.retry_deadline_hours) : undefined;
   const outboxAbort = new AbortController();

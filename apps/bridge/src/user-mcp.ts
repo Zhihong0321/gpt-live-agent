@@ -182,6 +182,7 @@ HTTP 401 means the username or password is wrong. HTTP 429 means too many wrong 
 
 ## 3. Finish setup with setup_status
 Run the \`setup_status\` tool. Repeat until it says \`"ready_to_call": true\`.
+The receiving-number step is optional (only to receive calls); skip it unless the user wants it.
 - Steps marked "you (on your phone, in the console)": tell the user exactly what to do (the tool gives the words and the console link: ${console}). Wait for them to say it is done, then run \`setup_status\` again.
 - Steps marked "your AI can do this": do them yourself with \`update_settings\`.
 

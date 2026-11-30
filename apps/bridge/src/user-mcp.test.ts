@@ -94,7 +94,7 @@ it('setup_status lists each step, who does it and the console link; whoami says 
   const s = await tool('setup_status');
   expect(s.isError).toBe(false);
   expect(s.data.ready_to_call).toBe(false);
-  expect(s.data.steps.map((x: { name: string }) => x.name)).toEqual(['Link the WhatsApp that makes the calls', 'Pair a receiving number', 'Turn on WhatsApp', 'Turn on calling']);
+  expect(s.data.steps.map((x: { name: string }) => x.name)).toEqual(['Link the WhatsApp that makes the calls', 'Pair a receiving number (optional)', 'Turn on WhatsApp', 'Turn on calling']);
   expect(s.data.steps[0].how).toContain('https://example.test/console/');
   expect(s.data.next_step).toContain('Step 1');
   // Settings cannot be read in this test bridge: written on the answer, not hidden.

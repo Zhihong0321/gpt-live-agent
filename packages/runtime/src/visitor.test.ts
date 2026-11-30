@@ -91,3 +91,44 @@ test('the store requires a name or a company, a valid number, is idempotent and 
     expect(f.visit('r6', { name: 'Other', phone: '+60129999999' }).replayed).toBe(false);
   } finally { await f.close(); }
 });
+
+test('without a receiving number the linked WhatsApp still starts and can call a lead', async () => {
+  const store = new CallStore(':memory:');
+  const base = config();
+  const noReceiver = { ...base, targets: [] } as typeof base;
+  const started: Array<{ id: string; peer: string }> = [];
+  const dial = vi.fn(async (_peer: string) => 'provider');
+  let callbacks!: VoiceEvents;
+  const runtime = await createRuntime({ config: noReceiver, store }, {
+    backend: { context: vi.fn(), delegate: vi.fn(), deliverEvent: vi.fn() }, environment: () => '1', resampler: () => new PassThrough(),
+    voice: async (target, peer, events) => { started.push({ id: target.id, peer }); callbacks = events; return {
+      rate: 16000, frameMs: 20,
+      dial: async p => { const ref = await dial(p); callbacks.state(ref, 'connected'); callbacks.audioReady(ref); return ref; },
+      accept: vi.fn(), reject: vi.fn(), end: async ref => { callbacks.state(ref, 'ended'); }, writeAudio: async () => {}, close: async () => {},
+    }; },
+    live: (_settings, emit: (event: LiveEvent) => void) => ({
+      start() { emit({ type: 'ready', sessionId: 'session' }); }, appendAudio() {}, commentary: () => 'c', thinking: () => 't', instructions: () => 'i',
+      close() { emit({ type: 'closed', finalization: 'complete', reason: 'closed', seconds: 1 }); },
+    }),
+  });
+  try {
+    expect(started).toEqual([{ id: 'whatsapp-outgoing', peer: '' }]);
+    expect(runtime.readyChannels.has('whatsapp')).toBe(true);
+    const { call } = store.createVisitorCall({ request_ref: 'lead-1', phone: '+60123456789', name: 'Lead' }, { enabled: true, maxTtlSeconds: 300, maxPerNumberPerDay: 2 });
+    await runtime.onCallCreated(call);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(dial).toHaveBeenCalledWith('+60123456789');
+    expect(store.getCall(call.call_id).state).toBe('connected');
+  } finally { await runtime.close(); store.close(); }
+});
+
+test('with a receiving number nothing changes: only the receiving number starts WhatsApp', async () => {
+  const started: string[] = [];
+  const store = new CallStore(':memory:');
+  const runtime = await createRuntime({ config: config(), store }, {
+    backend: { context: vi.fn(), delegate: vi.fn(), deliverEvent: vi.fn() }, environment: () => '1', resampler: () => new PassThrough(),
+    voice: async target => { started.push(target.id); return { rate: 16000, frameMs: 20, dial: vi.fn(), accept: vi.fn(), reject: vi.fn(), end: vi.fn(), writeAudio: async () => {}, close: async () => {} }; },
+    live: () => ({ start() {}, appendAudio() {}, commentary: () => 'c', thinking: () => 't', instructions: () => 'i', close() {} }),
+  });
+  try { expect(started).toEqual(['self']); } finally { await runtime.close(); store.close(); }
+});

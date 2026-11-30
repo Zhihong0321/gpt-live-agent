@@ -8,7 +8,8 @@ export interface WaCallsOptions {
   sessionId: string;
   clientId: string;
   ownPhone: string;
-  targetPhone: string;
+  /** Optional: without a receiving number this control only reads events and ends calls; dialing needs a number. */
+  targetPhone?: string | undefined;
   fetch?: typeof fetch;
 }
 
@@ -32,8 +33,8 @@ export class WaCallsControl {
       throw new Error('WaCalls requires a fixed HTTP(S) origin');
     }
     if (!options.sessionId || !options.clientId || /[\r\n]/.test(options.clientId)) throw new Error('Session and client binding required');
-    this.targetPhone = normalizePhone(options.targetPhone);
-    if (this.targetPhone === normalizePhone(options.ownPhone)) throw new Error('Caller and target must differ');
+    this.targetPhone = options.targetPhone === undefined ? '' : normalizePhone(options.targetPhone);
+    if (this.targetPhone && this.targetPhone === normalizePhone(options.ownPhone)) throw new Error('Caller and target must differ');
     this.transport = options.fetch ?? fetch;
   }
 
@@ -52,6 +53,7 @@ export class WaCallsControl {
 
   /** Caller must durably reserve the call before invoking; never automatically retry. */
   async dial(signal: AbortSignal): Promise<string> {
+    if (!this.targetPhone) throw new Error('No number to dial');
     const response = await this.request(this.calls(), 'POST', signal, { phone: this.targetPhone, record: false });
     const value: unknown = await response.json();
     if (!isRecord(value) || !isRecord(value.call) || typeof value.call.callId !== 'string' || !value.call.callId) {
