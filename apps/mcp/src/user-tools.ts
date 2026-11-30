@@ -7,7 +7,7 @@ export interface UserOps {
   request(method: "GET" | "POST" | "PUT", path: string, body?: unknown): Promise<{ status: number; body: unknown }>;
   whoami(): Promise<unknown>;
   getPrompt(): Promise<unknown>;
-  updatePrompt(change: { prompt?: string | undefined; first_message?: string | undefined; note?: string | undefined }): Promise<unknown>;
+  updatePrompt(change: { prompt?: string | undefined; first_message?: string | undefined; end_call_rule?: string | undefined; note?: string | undefined }): Promise<unknown>;
   promptHistory(): Promise<unknown>;
   restorePrompt(version: number): Promise<unknown>;
   /** The user's own console address, for setup steps a person must do. */
@@ -126,13 +126,14 @@ export function createUserMcpServer(ops: UserOps) {
     return api("PUT", "/v1/console/settings/configuration", { expected_revision: current.body.revision, settings: merge(current.body.settings, changes) });
   });
 
-  server.registerTool("get_agent_prompt", { description: "Read the calling agent's prompt (script) and first message.", inputSchema: z.strictObject({}), annotations: read },
+  server.registerTool("get_agent_prompt", { description: "Read the calling agent's prompt (script), first message and hang-up rule (when the agent ends a call).", inputSchema: z.strictObject({}), annotations: read },
     () => run(() => ops.getPrompt()));
   server.registerTool("update_agent_prompt", {
-    description: "Replace the calling agent's prompt and/or first message. The previous version is saved first and can be restored. Only works on the user's own agent.",
+    description: "Replace the calling agent's prompt, first message and/or hang-up rule. The previous version is saved first and can be restored. Only works on the user's own agent.",
     inputSchema: z.strictObject({
       prompt: z.string().min(1).max(60000).optional().describe("The full new prompt text"),
       first_message: z.string().max(2000).optional().describe("Opening line; empty means the agent waits for the callee to speak first"),
+      end_call_rule: z.string().min(1).max(2000).optional().describe("When the agent should say goodbye and hang up. Change it together with a new prompt so no old topic is left"),
       note: z.string().max(300).optional().describe("Short reason for the change, kept in the history"),
     }), annotations: change,
   }, (input) => run(() => ops.updatePrompt(input)));

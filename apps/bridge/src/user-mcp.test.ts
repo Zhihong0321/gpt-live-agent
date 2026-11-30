@@ -156,3 +156,34 @@ it('start page: public, names the user MCP URL and console, never contains a sec
   expect(user).toContain('https://example.test/u/user001/mcp');
   expect(user).toContain('console link: https://example.test/u/user001');
 });
+
+it('changes the hang-up rule with the prompt, keeps the tool settings, warns when only the prompt changes, and restores both', async () => {
+  const { tool } = await setup();
+  const endCall = { type: 'system', name: 'end_call', description: 'old solar rule', params: { system_tool_type: 'end_call' }, response_timeout_secs: 20 };
+  let agent: { prompt: string; first_message: string; end_call: Record<string, unknown> } = { prompt: 'solar script', first_message: '', end_call: { ...endCall } };
+  const patches: any[] = [];
+  const realFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (!String(url).startsWith('https://api.elevenlabs.io/')) return realFetch(url, init);
+    if (init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)); patches.push(body);
+      const a = body.conversation_config.agent;
+      agent = { prompt: a.prompt?.prompt ?? agent.prompt, first_message: a.first_message ?? agent.first_message, end_call: a.prompt?.built_in_tools?.end_call ?? agent.end_call };
+      return new Response('{}');
+    }
+    return new Response(JSON.stringify({ conversation_config: { agent: { first_message: agent.first_message, prompt: { prompt: agent.prompt, built_in_tools: { end_call: agent.end_call } } } } }));
+  });
+  expect((await tool('get_agent_prompt')).data).toMatchObject({ prompt: 'solar script', end_call_rule: 'old solar rule' });
+  // Only the prompt: the answer reminds the AI that the old hang-up rule is still there.
+  const only = await tool('update_agent_prompt', { prompt: 'feedback script' });
+  expect(only.data.hang_up_rule_unchanged).toContain('old solar rule');
+  // Prompt and hang-up rule together.
+  const both = await tool('update_agent_prompt', { prompt: 'feedback script', end_call_rule: 'Say thanks and hang up after the feedback.' });
+  expect(both.data).toMatchObject({ changed: true, previous_version_saved: 2 });
+  expect(both.data.hang_up_rule_unchanged).toBeUndefined();
+  expect(patches[1].conversation_config.agent.prompt.built_in_tools.end_call).toEqual({ ...endCall, description: 'Say thanks and hang up after the feedback.' });
+  expect(agent.end_call.response_timeout_secs).toBe(20);
+  expect((await tool('list_prompt_history')).data.versions[1]).toMatchObject({ version: 1, end_call_rule: 'old solar rule', prompt_start: 'solar script' });
+  await tool('restore_prompt', { version: 1 });
+  expect(agent).toMatchObject({ prompt: 'solar script', end_call: { description: 'old solar rule', response_timeout_secs: 20 } });
+});

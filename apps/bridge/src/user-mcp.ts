@@ -15,7 +15,8 @@ export interface UserMcpOptions {
   dataDirectory: string;
   publicOrigin: string;
 }
-interface PromptVersion { version: number; at: string; by: string; note: string; prompt: string; first_message: string }
+interface PromptVersion { version: number; at: string; by: string; note: string; prompt: string; first_message: string; end_call_rule?: string }
+type PromptChange = { prompt?: string | undefined; first_message?: string | undefined; end_call_rule?: string | undefined; note?: string | undefined };
 const ELEVENLABS = 'https://api.elevenlabs.io/v1/convai/agents';
 const SHARED_ANSWER = 'You are using the shared default agent, so its script cannot be read or changed here. Ask the admin for your own agent.';
 
@@ -62,11 +63,15 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
     try { const list = JSON.parse(readFileSync(historyFile, 'utf8')); return Array.isArray(list) ? list : []; }
     catch { return []; }
   };
-  const current = async () => {
+  // The hang-up rule is the description of the agent's built-in end_call tool: it decides when the agent ends a call.
+  const read = async () => {
     const agent = await elevenlabs('GET');
     const a = agent?.conversation_config?.agent ?? {};
-    return { prompt: String(a?.prompt?.prompt ?? ''), first_message: String(a?.first_message ?? '') };
+    const endCall = a?.prompt?.built_in_tools?.end_call;
+    return { text: { prompt: String(a?.prompt?.prompt ?? ''), first_message: String(a?.first_message ?? ''), end_call_rule: String(endCall?.description ?? '') },
+      endCall: endCall && typeof endCall === 'object' ? endCall as Record<string, unknown> : undefined };
   };
+  const current = async () => (await read()).text;
 
   function opsFor(request: FastifyRequest, username: string): UserOps {
     // The original visitor address goes along, so the console's remote-management rule applies as usual.
@@ -78,10 +83,10 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
       try { parsed = JSON.parse(response.body); } catch { /* keep text */ }
       return { status: response.statusCode, body: parsed };
     };
-    const update = async (change: { prompt?: string | undefined; first_message?: string | undefined; note?: string | undefined }) => {
+    const update = async (change: PromptChange) => {
       if (shared()) return { changed: false, reason: SHARED_ANSWER };
-      if (change.prompt === undefined && change.first_message === undefined) return { changed: false, reason: 'Nothing to change: give prompt and/or first_message.' };
-      const before = await current();
+      if (change.prompt === undefined && change.first_message === undefined && change.end_call_rule === undefined) return { changed: false, reason: 'Nothing to change: give prompt, first_message and/or end_call_rule.' };
+      const { text: before, endCall } = await read();
       const history = readHistory();
       const version = (history.at(-1)?.version ?? 0) + 1;
       history.push({ version, at: new Date().toISOString(), by: username, note: change.note ?? '', ...before });
@@ -90,12 +95,20 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
       try { writeFileSync(historyFile, JSON.stringify(history.slice(-200), null, 2), { mode: 0o600 }); }
       catch (error) { historyProblem = `previous version NOT saved: ${(error as Error)?.message ?? error}`; app.log.error({ err: error }, 'prompt_history_write_failed'); }
       const agent: Record<string, unknown> = {};
-      if (change.prompt !== undefined) agent.prompt = { prompt: change.prompt };
+      const prompt: Record<string, unknown> = {};
+      if (change.prompt !== undefined) prompt.prompt = change.prompt;
+      // The whole end_call tool is sent with only its description changed, so its other settings are kept.
+      if (change.end_call_rule !== undefined) prompt.built_in_tools = { end_call: { ...(endCall ?? { type: 'system', name: 'end_call', params: { system_tool_type: 'end_call' } }), description: change.end_call_rule } };
+      if (Object.keys(prompt).length) agent.prompt = prompt;
       if (change.first_message !== undefined) agent.first_message = change.first_message;
       await elevenlabs('PATCH', { conversation_config: { agent } });
+      const note = 'Applies to calls that start from now on. Copies in other ElevenLabs accounts update within 5 minutes.';
+      // A new script with an old hang-up rule pulls calls back to the old topic: say so.
+      const reminder = change.prompt !== undefined && change.end_call_rule === undefined && before.end_call_rule
+        ? { hang_up_rule_unchanged: `The hang-up rule still says: "${before.end_call_rule.slice(0, 300)}". If that belongs to the old script, change it with end_call_rule.` } : {};
       return historyProblem
-        ? { changed: true, previous_version_saved: null, history_problem: historyProblem, note: 'Applies to calls that start from now on. Copies in other ElevenLabs accounts update within 5 minutes.' }
-        : { changed: true, previous_version_saved: version, note: 'Applies to calls that start from now on. Copies in other ElevenLabs accounts update within 5 minutes.' };
+        ? { changed: true, previous_version_saved: null, history_problem: historyProblem, note, ...reminder }
+        : { changed: true, previous_version_saved: version, note, ...reminder };
     };
     return {
       // The user's own sign-in page: /u/<id> for a user folder, the console for the main account.
@@ -108,11 +121,11 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
       },
       getPrompt: async () => shared() ? { shared_default_agent: true, reason: SHARED_ANSWER } : { agent_id: agentId(), ...(await current()) },
       updatePrompt: update,
-      promptHistory: async () => ({ versions: readHistory().slice().reverse().map(v => ({ version: v.version, at: v.at, by: v.by, note: v.note, prompt_chars: v.prompt.length, prompt_start: v.prompt.slice(0, 200), first_message: v.first_message })) }),
+      promptHistory: async () => ({ versions: readHistory().slice().reverse().map(v => ({ version: v.version, at: v.at, by: v.by, note: v.note, prompt_chars: v.prompt.length, prompt_start: v.prompt.slice(0, 200), first_message: v.first_message, end_call_rule: v.end_call_rule ?? null })) }),
       restorePrompt: async version => {
         const saved = readHistory().find(v => v.version === version);
         if (!saved) return { changed: false, reason: `Version ${version} is not in the history.` };
-        return update({ prompt: saved.prompt, first_message: saved.first_message, note: `restore version ${version}` });
+        return update({ prompt: saved.prompt, first_message: saved.first_message, ...(saved.end_call_rule !== undefined ? { end_call_rule: saved.end_call_rule } : {}), note: `restore version ${version}` });
       },
     };
   }
