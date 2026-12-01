@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { BridgeConfig } from '@voxdock/config';
 import type { ConsoleAccountStore } from './console-account.js';
 import { handleUserMcp, type UserOps } from '../../mcp/src/user-tools.js';
@@ -130,15 +130,36 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
     };
   }
 
+  // Private link for apps that cannot send a login header (Claude app web and mobile connectors):
+  // /mcp/<key>, where the key is the user's own random link key (made with scripts/mcp-link.mjs).
+  const linkFile = join(options.dataDirectory, 'mcp-link-key');
+  const linkUser = (key: unknown): string | 'too_many' | undefined => {
+    const now = Date.now();
+    while (failures.length && failures[0]! < now - 60000) failures.shift();
+    if (failures.length >= 10) return 'too_many';
+    let expected = '';
+    try { expected = readFileSync(linkFile, 'utf8').trim(); } catch { /* no link made for this user */ }
+    const given = typeof key === 'string' ? key : '';
+    const a = createHash('sha256').update(given).digest(), b = createHash('sha256').update(expected).digest();
+    if (expected.length >= 32 && timingSafeEqual(a, b)) return options.account.read().username;
+    failures.push(now);
+    return undefined;
+  };
+
   app.route({
-    method: ['GET', 'POST', 'DELETE'], url: '/mcp',
+    method: ['GET', 'POST', 'DELETE'], url: '/mcp/:key',
     handler: async (request, reply) => {
-      const user = await signedIn(request);
+      const user = linkUser((request.params as { key?: unknown }).key);
       if (user === 'too_many') return reply.code(429).send({ error: 'too_many_failed_logins', message: 'Wait one minute and try again.' });
-      if (!user) return reply.code(401).header('www-authenticate', 'Basic realm="VoxDock MCP"').send({ error: 'unauthorized', message: 'Send the console username and password as HTTP Basic auth.' });
+      if (!user) return reply.code(401).send({ error: 'unauthorized', message: 'This private link is not valid. Ask the admin for your current link.' });
+      return serveMcp(request, reply, user);
+    },
+  });
+
+  async function serveMcp(request: FastifyRequest, reply: FastifyReply, user: string) {
       const headers = new Headers();
       for (const [key, value] of Object.entries(request.headers)) if (typeof value === 'string' && key !== 'authorization' && key !== 'cookie') headers.set(key, value);
-      const web = new Request(`http://localhost${request.url}`, { method: request.method, headers });
+      const web = new Request('http://localhost/mcp', { method: request.method, headers });
       try {
         const result = await handleUserMcp(web, request.method === 'POST' ? request.body : undefined, opsFor(request, user));
         reply.code(result.status);
@@ -148,6 +169,15 @@ export function registerUserMcp(app: FastifyInstance, options: UserMcpOptions) {
         request.log.error({ err: error }, 'mcp_request_failed');
         return reply.code(500).send({ error: 'mcp_failed', message: String((error as Error)?.message ?? error).slice(0, 200) });
       }
+  }
+
+  app.route({
+    method: ['GET', 'POST', 'DELETE'], url: '/mcp',
+    handler: async (request, reply) => {
+      const user = await signedIn(request);
+      if (user === 'too_many') return reply.code(429).send({ error: 'too_many_failed_logins', message: 'Wait one minute and try again.' });
+      if (!user) return reply.code(401).header('www-authenticate', 'Basic realm="VoxDock MCP"').send({ error: 'unauthorized', message: 'Send the console username and password as HTTP Basic auth.' });
+      return serveMcp(request, reply, user);
     },
   });
 
@@ -186,6 +216,8 @@ claude mcp add --transport http voxdock ${mcp} --header "Authorization: Basic <c
 MCP tools added during a session appear only in a **new** session. Tell the user to start a new session (or restart their AI app) and continue from step 3 there.
 
 Other MCP hosts: add an HTTP MCP server with the URL and header above in their MCP settings.
+
+Claude app (web or mobile chat), which cannot send a header: the user adds their **private link** (from the admin, looks like \`${mcp}/<long key>\`) under Settings → Connectors → Add custom connector, with no sign-in. The private link is the login: keep it private.
 
 Check the login works without waiting for a restart (should answer HTTP 200 with server name "voxdock-user"):
 \`\`\`

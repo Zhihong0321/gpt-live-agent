@@ -187,3 +187,20 @@ it('changes the hang-up rule with the prompt, keeps the tool settings, warns whe
   await tool('restore_prompt', { version: 1 });
   expect(agent).toMatchObject({ prompt: 'solar script', end_call: { description: 'old solar rule', response_timeout_secs: 20 } });
 });
+
+it('private link: the right key opens the tools without a header, a wrong or missing key does not', async () => {
+  const { app, dir } = await setup();
+  const key = 'k'.repeat(43);
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+  const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' };
+  // No link made yet: refused.
+  expect((await app.inject({ method: 'POST', url: `/mcp/${key}`, headers, payload: body })).statusCode).toBe(401);
+  writeFileSync(join(dir, 'mcp-link-key'), `${key}\n`);
+  const ok = await app.inject({ method: 'POST', url: `/mcp/${key}`, headers, payload: body });
+  expect(ok.statusCode).toBe(200);
+  expect(ok.body).toContain('setup_status');
+  expect((await app.inject({ method: 'POST', url: `/mcp/${'x'.repeat(43)}`, headers, payload: body })).statusCode).toBe(401);
+  // Changing the key stops the old link at once.
+  writeFileSync(join(dir, 'mcp-link-key'), `${'n'.repeat(43)}\n`);
+  expect((await app.inject({ method: 'POST', url: `/mcp/${key}`, headers, payload: body })).statusCode).toBe(401);
+});

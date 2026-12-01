@@ -90,7 +90,8 @@ export function createFrontRouter({ routesFile }) {
     const fail = (why) => {
       if (failed) return;
       failed = true;
-      log(`upstream ${id} problem on ${req.method} ${path.split('?')[0]}: ${why}`);
+      // Private MCP links carry a key in the path: never write it to the log.
+      log(`upstream ${id} problem on ${req.method} ${path.split('?')[0].replace(/\/mcp\/[^/]+/, '/mcp/<hidden>')}: ${why}`);
       unavailable(res, id);
     };
     let upstream;
