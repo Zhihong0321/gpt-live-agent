@@ -185,6 +185,10 @@ export async function createBridgeServer(options: BridgeServerOptions) {
     const lead = store.leads.get(request.params.lead_id);
     return lead ?? reply.code(404).send({ error: 'lead_not_found' });
   });
+  app.delete<{ Params: { lead_id: string } }>('/v1/leads/:lead_id', async (request, reply) => {
+    const lead = store.leads.remove(request.params.lead_id);
+    return lead ? { deleted: true, lead } : reply.code(404).send({ error: 'lead_not_found' });
+  });
   registerScriptsPage(app, { store, controlToken: options.controlToken });
   if (options.console?.account && options.dataDirectory)
     registerUserMcp(app, { config, account: options.console.account, controlToken: options.controlToken, dataDirectory: options.dataDirectory, publicOrigin: options.console.publicOrigin });

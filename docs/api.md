@@ -92,4 +92,6 @@ curl -X POST https://<host>/v1/leads -H "Authorization: Bearer $TOKEN" -H "Conte
 
 `GET /v1/leads?status=&limit=&before=` lists leads newest first (`limit` 1–500, default 100; pass `next_before` from the previous page as `before`). `GET /v1/leads/:lead_id` returns one lead or `404 lead_not_found`.
 
+`DELETE /v1/leads/:lead_id` deletes that one lead for good and returns `{ deleted: true, lead }` with the lead as it was, or `404 lead_not_found`. It cannot be undone. Other leads whose `duplicate_of` named it keep that id.
+
 The table is created with `CREATE TABLE IF NOT EXISTS` in the existing schema; the database `user_version` stays at 2 so an older build can still open the same data folder.

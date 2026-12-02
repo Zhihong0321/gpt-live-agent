@@ -100,6 +100,19 @@ it('accepts a batch, labels duplicates by mobile number, and lists newest first 
   expect(next.next_before).toBeNull();
 });
 
+it('deletes one lead and only with the operator token', async () => {
+  const { app, post, get } = await setup();
+  const [keep, gone] = (await post([{ name: 'Keep', mobile_number: '+60111111111' }, { name: 'Gone', mobile_number: '+60122222222' }])).json().leads;
+  const del = (id: string, withAuth = true) => app.inject({ method: 'DELETE', url: `/v1/leads/${id}`, ...(withAuth ? { headers: { authorization: `Bearer ${token}` } } : {}) });
+  expect((await del(gone.lead_id, false)).statusCode).toBe(401);
+  const deleted = await del(gone.lead_id);
+  expect(deleted.statusCode).toBe(200);
+  expect(deleted.json()).toEqual({ deleted: true, lead: gone });
+  expect((await get(`/v1/leads/${gone.lead_id}`)).statusCode).toBe(404);
+  expect((await del(gone.lead_id)).json()).toEqual({ error: 'lead_not_found' });
+  expect((await get('/v1/leads')).json().leads.map((lead: { lead_id: string }) => lead.lead_id)).toEqual([keep.lead_id]);
+});
+
 it('reads common mobile number forms', () => {
   expect(normaliseMobile('+60123456789')).toEqual({ e164: '+60123456789', problem: null });
   expect(normaliseMobile('0060123456789')).toEqual({ e164: '+60123456789', problem: null });

@@ -173,6 +173,13 @@ export class LeadBook {
     return row ? toLead(row) : undefined;
   }
 
+  /** Deletes one lead for good and returns it as it was, or undefined when there is no such lead. */
+  remove(id: string): Lead | undefined {
+    const lead = this.get(id);
+    if (lead) this.db.prepare("DELETE FROM leads WHERE id=?").run(id);
+    return lead;
+  }
+
   /** Newest first. `before` is the lead_id of the last lead on the previous page. */
   list(query: { status?: string; limit?: number; before?: string } = {}): { leads: Lead[]; next_before: string | null } {
     const limit = Math.min(Math.max(Math.trunc(query.limit ?? 100) || 100, 1), 500);
