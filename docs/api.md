@@ -64,3 +64,32 @@ Disabling remote management applies to Settings/Connections/account paths for co
 | 503 | `calling_disabled` | Calling or the feature is off, or WhatsApp is not ready. |
 
 The visitor's number is bound to that single call and is never a reusable target. The agent is briefed with the typed name and company as data. A number WhatsApp refuses ends the call as `dial_rejected` without failing the channel; an unknown dial outcome is `uncertain` and is never retried automatically.
+
+## Leads
+
+Leads are people to call later. They belong to one user: each user's bridge keeps its own leads (`/u/<user>/v1/leads` with that user's control token through the front router; `/v1/leads` is the main user). Operator token only; scoped agent credentials get `403`. **Storing a lead never places a call.**
+
+`POST /v1/leads` takes one lead object, an array of leads, or `{ "leads": [...] }` (body up to 2 MB). Every field is optional:
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `company`, `suggested_language`, `address`, `email` | Lead details, kept as text. |
+| `mobile_number` | Kept exactly as sent; also read into `mobile_e164` (`+60123456789`). Spaces, dashes, brackets, `00` and `60` prefixes are accepted; a local `0…` number gets `+60` and that is labeled. |
+| `call_script` | Text the voice agent uses for this lead's call (up to 20,000 characters). Empty means the normal agent prompt. |
+| `status` | One of `new` (default), `queued`, `calling`, `called`, `no_answer`, `callback`, `interested`, `not_interested`, `do_not_call`, `failed`. |
+| `attempts`, `max_attempts` | Call tries made so far (default 0) and allowed (default 3). |
+| `external_ref` | The sender's own id. Posting the same `external_ref` again returns the stored lead (`existing`), not a copy. |
+| `source`, `notes` | Free text. |
+
+**A lead is never refused for its content.** A wrong field is kept as sent, corrected, or (at most) that one value is replaced by its default, and each problem is written in the lead's `problems` list, for example `mobile_number had no country code; Malaysia (+60) was assumed`, `email does not look like an email address; kept as sent`, `status "hot" is not a known status; set to new`, `no mobile_number; this lead cannot be called until one is added`. Text longer than its limit is cut and labeled. Unknown fields are kept in `extra`. A lead with the same `mobile_e164` as an earlier lead is stored with `duplicate_of` set to the earlier lead and a problem label.
+
+Returns `201` (or `200` when every lead was an existing `external_ref`) with `{ leads: Lead[], created, existing }`. Each stored lead also has `lead_id`, `mobile_e164`, `last_attempt_at`, `next_attempt_at`, `last_call_id`, `last_outcome`, `duplicate_of`, `extra`, `problems`, `created_at` and `updated_at`.
+
+```bash
+curl -X POST https://<host>/v1/leads -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"external_ref":"crm-1","name":"Ali","company":"ACME","suggested_language":"ms","address":"KL","mobile_number":"012-345 6789","email":"ali@example.com","call_script":"Offer the solar audit."}'
+```
+
+`GET /v1/leads?status=&limit=&before=` lists leads newest first (`limit` 1–500, default 100; pass `next_before` from the previous page as `before`). `GET /v1/leads/:lead_id` returns one lead or `404 lead_not_found`.
+
+The table is created with `CREATE TABLE IF NOT EXISTS` in the existing schema; the database `user_version` stays at 2 so an older build can still open the same data folder.

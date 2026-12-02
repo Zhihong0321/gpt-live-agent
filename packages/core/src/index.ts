@@ -22,6 +22,8 @@ import { DomainError } from "./domain-error.js";
 export { DomainError } from "./domain-error.js";
 import { ConsoleQueries } from "./console.js";
 import { aggregateConversation } from "./conversation.js";
+import { LeadBook } from "./leads.js";
+export { LeadBook, leadItems, normaliseMobile } from "./leads.js";
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object")
@@ -75,7 +77,10 @@ export class CallStore {
     this.db = openDatabase(filename);
     this.now = options.now ?? (() => new Date());
     this.persistTranscripts = options.persistTranscripts ?? true;
+    this.leads = new LeadBook(this.db, () => this.now());
   }
+  /** Leads to call, stored per user. */
+  readonly leads: LeadBook;
   ownsCall(client: string, callId: string): boolean {
     return !!this.db.prepare('SELECT 1 FROM commands WHERE client=? AND call_id=? LIMIT 1').get(client, callId);
   }

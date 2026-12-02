@@ -24,7 +24,7 @@ import {
   type CallRequest, type CallStatus, type Channel, type DelegationResult,
 } from '@voxdock/contracts';
 import type { BridgeConfig } from '@voxdock/config';
-import { CallStore, DomainError } from '@voxdock/core';
+import { CallStore, DomainError, leadItems } from '@voxdock/core';
 
 export interface BridgeServerOptions {
   agents?: AgentCredentials;
@@ -169,6 +169,21 @@ export async function createBridgeServer(options: BridgeServerOptions) {
       if (error instanceof DomainError && error.code === 'call_capacity') return reply.code(409).send({ error: 'busy' });
       throw error;
     }
+  });
+  // Leads: people to call later. Operator token only. Storing a lead never places a call. A lead is never refused
+  // for its content: a wrong field is kept or corrected and written in the lead's `problems`.
+  app.post('/v1/leads', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    const result = store.leads.add(leadItems(request.body));
+    return reply.code(result.created > 0 ? 201 : 200).send(result);
+  });
+  app.get<{ Querystring: { status?: string; limit?: string; before?: string } }>('/v1/leads', async request => {
+    const { status, limit, before } = request.query ?? {};
+    return store.leads.list({ ...(typeof status === 'string' && status ? { status } : {}), ...(typeof before === 'string' && before ? { before } : {}),
+      ...(typeof limit === 'string' && /^\d+$/.test(limit) ? { limit: Number(limit) } : {}) });
+  });
+  app.get<{ Params: { lead_id: string } }>('/v1/leads/:lead_id', async (request, reply) => {
+    const lead = store.leads.get(request.params.lead_id);
+    return lead ?? reply.code(404).send({ error: 'lead_not_found' });
   });
   registerScriptsPage(app, { store, controlToken: options.controlToken });
   if (options.console?.account && options.dataDirectory)
