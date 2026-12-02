@@ -94,8 +94,10 @@ const agentId = result.agentId ?? existing;
 const tool = (name, params = {}) => ({ type: 'system', name, description: '', params: { system_tool_type: name, ...params } });
 const endCall = tool('end_call');
 endCall.description = '客户明确对住家和企业太阳能都不感兴趣、要求停止、已确认真人跟进或已道别时，先简短告别再结束通话；客户还在犹豫或提问时不要结束。';
-// language_detection is removed: on Realtime Max the agent spoke its tool call aloud
-// ("[language_detection(reason=…)]"). The realtime model answers in the caller's language directly.
+// language_detection is required: without it the agent stays in Chinese even when asked for English
+// (test call 2026-12-02). It was removed on 2026-11-20 because Realtime Max once spoke the tool call aloud.
+const languageDetection = tool('language_detection');
+languageDetection.description = 'Call this immediately, before replying, when the customer speaks English or Malay, says they do not understand (e.g. "I don\'t understand", "can you speak English", "tak faham"), or asks for English or Malay. Then reply only in that language for the rest of the call.';
 const realtime = await fetch(`https://api.elevenlabs.io/v1/convai/agents/${agentId}`, {
   method: 'PATCH',
   headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY, 'content-type': 'application/json' },
@@ -106,7 +108,7 @@ const realtime = await fetch(`https://api.elevenlabs.io/v1/convai/agents/${agent
       built_in_tools: {
         end_call: endCall,
         skip_turn: tool('skip_turn'),
-        language_detection: null, // null removes it from an existing agent
+        language_detection: languageDetection,
         voicemail_detection: tool('voicemail_detection', { voicemail_message: '' }), // hang up without leaving a message
       },
     } },
