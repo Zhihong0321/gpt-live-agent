@@ -30,6 +30,8 @@ export function openDatabase(filename: string): Database.Database {
     INSERT OR IGNORE INTO metadata VALUES ('event_floor','0');
 
   `);
+  // The language a visitor/lead call is made in (zh or en); older data folders get the column here.
+  if (!(db.pragma("table_info(visitor_calls)") as { name: string }[]).some(column => column.name === "language")) db.exec("ALTER TABLE visitor_calls ADD COLUMN language TEXT");
   if (version < 2) migrateConsoleFacts(db);
   return db;
 }

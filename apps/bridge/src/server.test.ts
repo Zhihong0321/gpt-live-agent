@@ -108,7 +108,7 @@ it('places a visitor call once per request, reports busy and per-number limits, 
   expect(first.statusCode).toBe(202);
   await nextTick();
   expect(started).toEqual([first.json().call_id]);
-  expect(store.visitorFor(first.json().call_id)).toEqual({ phone: '+60123456789', name: 'Ali', company: 'ACME', request_ref: 'req-4' });
+  expect(store.visitorFor(first.json().call_id)).toEqual({ phone: '+60123456789', name: 'Ali', company: 'ACME', request_ref: 'req-4', language: null });
   // The same request is not dialed twice.
   expect((await post({ request_ref: 'req-4', phone: '+60123456789', name: 'Ali', company: 'ACME' })).statusCode).toBe(202);
   await nextTick();

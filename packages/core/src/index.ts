@@ -23,7 +23,9 @@ export { DomainError } from "./domain-error.js";
 import { ConsoleQueries } from "./console.js";
 import { aggregateConversation } from "./conversation.js";
 import { LeadBook } from "./leads.js";
-export { LeadBook, leadItems, normaliseMobile } from "./leads.js";
+export { LeadBook, leadItems, normaliseMobile, callLanguage } from "./leads.js";
+export type { CallLanguage } from "./leads.js";
+import { callLanguage, type CallLanguage } from "./leads.js";
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object")
@@ -173,7 +175,7 @@ export class CallStore {
    * `visitor` target, so the number never becomes a reusable target.
    */
   createVisitorCall(
-    input: { request_ref: string; phone: string; name?: string; company?: string },
+    input: { request_ref: string; phone: string; name?: string; company?: string; language?: unknown },
     options: { enabled: boolean; maxTtlSeconds: number; maxPerNumberPerDay: number },
   ): { call: CallStatus; replayed: boolean } {
     const name = (input.name ?? "").trim().slice(0, 120);
@@ -194,13 +196,13 @@ export class CallStore {
       expires_at: new Date(this.now().getTime() + Math.min(options.maxTtlSeconds, 120) * 1000).toISOString(),
     }, { enabled: options.enabled, allowedTargets: new Set(["visitor"]), maxTtlSeconds: options.maxTtlSeconds, channel: "whatsapp" });
     if (!result.replayed) {
-      this.db.prepare("INSERT INTO visitor_calls (call_id,request_ref,phone,name,company,created_at) VALUES (?,?,?,?,?,?)")
-        .run(result.call.call_id, input.request_ref, input.phone, name || null, company || null, this.now().toISOString());
+      this.db.prepare("INSERT INTO visitor_calls (call_id,request_ref,phone,name,company,language,created_at) VALUES (?,?,?,?,?,?,?)")
+        .run(result.call.call_id, input.request_ref, input.phone, name || null, company || null, callLanguage(input.language), this.now().toISOString());
     }
     return result;
   }
-  visitorFor(callId: string): { phone: string; name: string | null; company: string | null; request_ref: string } | undefined {
-    return this.db.prepare("SELECT phone,name,company,request_ref FROM visitor_calls WHERE call_id=?").get(callId) as { phone: string; name: string | null; company: string | null; request_ref: string } | undefined;
+  visitorFor(callId: string): { phone: string; name: string | null; company: string | null; request_ref: string; language: CallLanguage | null } | undefined {
+    return this.db.prepare("SELECT phone,name,company,request_ref,language FROM visitor_calls WHERE call_id=?").get(callId) as { phone: string; name: string | null; company: string | null; request_ref: string; language: CallLanguage | null } | undefined;
   }
   getCall(id: string): CallStatus {
     const row = this.db.prepare("SELECT body FROM calls WHERE id=?").get(id) as

@@ -8,6 +8,7 @@ const token = 'control-test-token-with-at-least-32-characters';
 const config = () => parseConfig({
   security: { control_token_file: 'unused-test-reference' },
   calling: { enabled: true },
+  visitor_calls: {},
   channels: { whatsapp: { enabled: true, account_ref: 'wa', endpoint: 'http://127.0.0.1:9', media_token_file: 'unused-test-reference' } },
   targets: [{ id: 'owner', channel: 'whatsapp', account_ref: 'wa', principal_ref: 'owner', peer_id: '60111111111' }],
   live: { api_key_file: 'unused-test-reference' },
@@ -111,6 +112,66 @@ it('deletes one lead and only with the operator token', async () => {
   expect((await get(`/v1/leads/${gone.lead_id}`)).statusCode).toBe(404);
   expect((await del(gone.lead_id)).json()).toEqual({ error: 'lead_not_found' });
   expect((await get('/v1/leads')).json().leads.map((lead: { lead_id: string }) => lead.lead_id)).toEqual([keep.lead_id]);
+});
+
+it('accepts a JSON Content-Type with an empty body (scripts often send one on DELETE)', async () => {
+  const { app, post } = await setup();
+  const [lead] = (await post([{ name: 'Gone', mobile_number: '+60133333333' }])).json().leads;
+  const deleted = await app.inject({ method: 'DELETE', url: `/v1/leads/${lead.lead_id}`, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, payload: '' });
+  expect(deleted.statusCode).toBe(200);
+  expect(deleted.json().deleted).toBe(true);
+  const empty = await app.inject({ method: 'POST', url: '/v1/leads', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, payload: '' });
+  expect(empty.statusCode).toBe(200);
+  expect(empty.json()).toMatchObject({ leads: [], created: 0 });
+  const broken = await app.inject({ method: 'POST', url: '/v1/leads', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, payload: '{bad' });
+  expect(broken.statusCode).toBe(400);
+});
+
+it('updates only the fields sent, keeps bad values out and labels them, and never refuses', async () => {
+  const { app, post, get } = await setup();
+  const [lead, other] = (await post([{ external_ref: 'a', name: 'Ali', company: 'ACME', suggested_language: 'ms', mobile_number: '0123456789', notes: 'first' },
+    { external_ref: 'b', company: 'Other', mobile_number: '+60199999999' }])).json().leads;
+  const patch = (id: string, payload: unknown, withAuth = true) => app.inject({ method: 'PATCH', url: `/v1/leads/${id}`, ...(withAuth ? { headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } } : {}), payload: payload as object });
+  expect((await patch(lead.lead_id, { status: 'called' }, false)).statusCode).toBe(401);
+  expect((await patch('lead_missing', { status: 'called' })).json()).toEqual({ error: 'lead_not_found' });
+
+  const called = (await patch(lead.lead_id, { status: 'no_answer', attempts: 1, last_call_id: 'call-1', last_outcome: 'ring_timeout', last_attempt_at: '2026-12-02T08:05:00Z' })).json();
+  expect(called).toMatchObject({ status: 'no_answer', attempts: 1, last_call_id: 'call-1', last_outcome: 'ring_timeout', last_attempt_at: '2026-12-02T08:05:00Z',
+    name: 'Ali', company: 'ACME', suggested_language: 'ms', notes: 'first', mobile_e164: '+60123456789', extra: null });
+  expect(called.problems).toEqual(['mobile_number had no country code; Malaysia (+60) was assumed']);
+
+  const bad = (await patch(lead.lead_id, { status: 'hot', attempts: 'many', max_attempts: 0, external_ref: 'b', lead_id: 'x', mystery: 7 })).json();
+  expect(bad).toMatchObject({ lead_id: lead.lead_id, status: 'no_answer', attempts: 1, max_attempts: 3, external_ref: 'a', extra: { mystery: 7 } });
+  expect(bad.problems).toEqual(expect.arrayContaining([
+    'status "hot" is not a known status; kept no_answer', 'attempts was not a whole number from 0 to 1000; kept 1',
+    'max_attempts was not a whole number from 1 to 50; kept 3', 'external_ref is already used by another lead; kept the old one']));
+
+  const cleared = (await patch(lead.lead_id, { notes: null, email: 'not-an-email', mobile_number: other.mobile_number })).json();
+  expect(cleared).toMatchObject({ notes: null, email: 'not-an-email', mobile_e164: '+60199999999', duplicate_of: other.lead_id });
+  expect(cleared.problems).toEqual(expect.arrayContaining(['email does not look like an email address; kept as sent', `same mobile number as lead ${other.lead_id}; stored as a duplicate`]));
+  expect((await patch(lead.lead_id, { mobile_number: '+60188888888' })).json().duplicate_of).toBeNull();
+  expect((await patch(lead.lead_id, 'not an object' as unknown as object)).statusCode).toBeLessThan(500);
+  expect((await get(`/v1/leads/${lead.lead_id}`)).json()).toMatchObject({ status: 'no_answer', mobile_e164: '+60188888888' });
+  expect((await get(`/v1/leads/${other.lead_id}`)).json()).toMatchObject({ company: 'Other', status: 'new' });
+});
+
+it('maps a suggested language to the language a call is made in: Chinese stays, everything else is English', async () => {
+  const { callLanguage } = await import('@voxdock/core');
+  expect(['zh', 'ZH-CN', 'Chinese', 'Mandarin', '中文', ' 华语 '].map(callLanguage)).toEqual(Array(6).fill('zh'));
+  expect(['ms', 'Malay', 'Bahasa Melayu', 'en', 'ta', 'xx'].map(callLanguage)).toEqual(Array(6).fill('en'));
+  expect([undefined, null, '', '  '].map(callLanguage)).toEqual(Array(4).fill(null));
+  // One call at a time is allowed, so each language gets its own server.
+  const languageOf = async (language?: string) => {
+    const { app, store } = await setup();
+    const response = await app.inject({ method: 'POST', url: '/v1/visitor-calls', headers: { authorization: `Bearer ${token}` },
+      payload: { request_ref: 'lang-1', phone: '+60123456789', company: 'ACME', ...(language === undefined ? {} : { language }) } });
+    expect(response.statusCode).toBe(202);
+    return store.visitorFor(response.json().call_id)?.language;
+  };
+  expect([await languageOf('ms'), await languageOf('zh'), await languageOf()]).toEqual(['en', 'zh', null]);
+  // A language that is not text never rejects the call: it is called as before.
+  expect(await languageOf(12345 as unknown as string)).toBe(null);
+  expect(await languageOf('x'.repeat(500))).toBe('en');
 });
 
 it('reads common mobile number forms', () => {

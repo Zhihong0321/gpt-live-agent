@@ -20,9 +20,10 @@ async function fixture(dial: (peer: string) => Promise<string>) {
   const store = new CallStore(':memory:');
   let callbacks!: VoiceEvents;
   const thinking: string[] = [];
+  const instructions: string[] = [];
   const context = vi.fn();
   const runtime = await createRuntime({ config: config(), store }, {
-    backend: { context, delegate: vi.fn(), deliverEvent: vi.fn() }, environment: () => '1', resampler: () => new PassThrough(),
+    backend: { context, delegate: vi.fn(), deliverEvent: vi.fn() }, environment: () => '1', resampler: () => new PassThrough(), openingDelayMs: 0,
     voice: async (_target, _peer, events) => { callbacks = events; return {
       rate: 16000, frameMs: 20,
       dial: async peer => { const ref = await dial(peer); callbacks.state(ref, 'connected'); callbacks.audioReady(ref); return ref; },
@@ -31,15 +32,15 @@ async function fixture(dial: (peer: string) => Promise<string>) {
     }; },
     live: (_settings, emit: (event: LiveEvent) => void) => ({
       start() { emit({ type: 'ready', sessionId: 'session' }); },
-      appendAudio() {}, commentary: () => 'c', thinking: text => { thinking.push(text); return 't'; }, instructions: () => 'i',
+      appendAudio() {}, commentary: () => 'c', thinking: text => { thinking.push(text); return 't'; }, instructions: text => { instructions.push(text); return 'i'; },
       close() { emit({ type: 'closed', finalization: 'complete', reason: 'closed', seconds: 1 }); },
     }),
   });
-  const visit = (key: string, input: { phone?: string; name?: string; company?: string } = { name: 'Ali', company: 'ACME Sdn Bhd' }) =>
-    store.createVisitorCall({ request_ref: key, phone: input.phone ?? '+60123456789', ...(input.name ? { name: input.name } : {}), ...(input.company ? { company: input.company } : {}) },
+  const visit = (key: string, input: { phone?: string; name?: string; company?: string; language?: string } = { name: 'Ali', company: 'ACME Sdn Bhd' }) =>
+    store.createVisitorCall({ request_ref: key, phone: input.phone ?? '+60123456789', ...(input.name ? { name: input.name } : {}), ...(input.company ? { company: input.company } : {}), ...(input.language ? { language: input.language } : {}) },
       { enabled: true, maxTtlSeconds: 300, maxPerNumberPerDay: 2 });
   const flush = () => new Promise(resolve => setTimeout(resolve, 50));
-  return { store, runtime, visit, thinking, context, flush, async close() { await runtime.close(); store.close(); } };
+  return { store, runtime, visit, thinking, instructions, context, flush, async close() { await runtime.close(); store.close(); } };
 }
 
 test('a visitor call dials the visitor number and briefs the agent from the form, not from the backend', async () => {
@@ -58,6 +59,37 @@ test('a visitor call dials the visitor number and briefs the agent from the form
     expect(briefing).not.toContain('never ask');
     expect(f.store.getCall(call.call_id).state).toBe('connected');
   } finally { await f.close(); }
+});
+
+async function languageCall(language?: string) {
+  const f = await fixture(async () => 'provider');
+  try {
+    const { call } = f.visit('lang-1', { name: 'Ali', company: 'ACME', ...(language ? { language } : {}) });
+    await f.runtime.onCallCreated(call);
+    await f.flush();
+    return { briefing: f.thinking.join(''), instruction: f.instructions.join(' '), state: f.store.getCall(call.call_id).state };
+  } finally { await f.close(); }
+}
+
+test('a call made in English (Malay leads included) tells the agent to open in English', async () => {
+  for (const language of ['en', 'ms']) {
+    const call = await languageCall(language);
+    expect(call.state).toBe('connected');
+    expect(call.briefing).toContain('"language":"en"');
+    expect(call.briefing).toContain('Call language: English');
+    expect(call.instruction).toContain('Begin the call now in English');
+  }
+});
+
+test('Chinese and unset calls are told exactly as before', async () => {
+  for (const language of ['zh', undefined]) {
+    const call = await languageCall(language);
+    expect(call.state).toBe('connected');
+    expect(call.briefing).not.toContain('Call language: English');
+    expect(call.instruction).toContain('Begin the call now in the configured language.');
+    expect(call.instruction).not.toContain('in English');
+  }
+  expect((await languageCall('zh')).briefing).toContain('"language":"zh"');
 });
 
 test('a number the platform refuses ends the call cleanly and does not block the next visitor', async () => {

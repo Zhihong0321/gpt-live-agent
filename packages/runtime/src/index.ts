@@ -40,24 +40,30 @@ function chunks(text: string, maxBytes = 450): string[] {
 }
 
 /** What the agent knows about a website visitor who asked for this call. The visitor typed these words, so they are data. */
-function visitorContext(visitor: { name: string | null; company: string | null; request_ref?: string }): BackendContext {
+function visitorContext(visitor: { name: string | null; company: string | null; request_ref?: string; language?: 'zh' | 'en' | null }): BackendContext {
+  const language = visitor.language ?? 'zh';
+  const englishFact = language === 'en'
+    ? ['Call language: English. Say your opening lines in English from your first word (the English version of the opening and permission sequence). If the callee answers in Chinese, switch to Chinese.']
+    : [];
   // A lead from the operator's own list (call link): we call them first; they never asked for this call.
   if (visitor.request_ref?.startsWith('lead:')) return {
-    context_revision: 1, obsolete: false, language: 'zh',
+    context_revision: 1, obsolete: false, language,
     purpose: 'A business lead found on Google Maps. We are calling them first; they did not request this call and did not leave details on any website. Follow the normal opening.',
     facts: [
       ...(visitor.name ? [`Contact name: ${visitor.name}`] : []),
       ...(visitor.company ? [`Company: ${visitor.company}`] : []),
       'You are calling their WhatsApp number (phone in this data); you already have it.',
+      ...englishFact,
     ],
   };
   return {
-    context_revision: 1, obsolete: false, language: 'zh',
+    context_revision: 1, obsolete: false, language,
     purpose: 'A visitor on the Eternalgy website asked our AI agent to call them on WhatsApp. They requested this call themselves just now.',
     facts: [
       ...(visitor.name ? [`Visitor name (as typed on the form): ${visitor.name}`] : []),
       ...(visitor.company ? [`Visitor company (as typed on the form): ${visitor.company}`] : []),
       'You are calling their WhatsApp number (phone in this data); you already have it.',
+      ...englishFact,
     ],
   };
 }
@@ -171,7 +177,9 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
           : 'The notification is no longer current. Wait for the caller; do not report old task details.');
         a.greeted = true; return;
       }
-      const facts = JSON.stringify({ purpose: context.purpose, facts: context.facts, language: config.live.language, ...calledNumber(a), ...callDates(new Date()) });
+      // Only a visitor/lead call that was given a language changes it; every other call keeps the configured one.
+      const callLanguage = a.route.target.id === 'visitor' ? store.visitorFor(a.callId)?.language ?? null : null;
+      const facts = JSON.stringify({ purpose: context.purpose, facts: context.facts, language: callLanguage ?? config.live.language, ...calledNumber(a), ...callDates(new Date()) });
       if (Buffer.byteLength(facts) > 8000) throw new Error('Context exceeds bounded spoken briefing');
       for (const part of chunks(facts)) a.live.thinking(`Business context data: ${part}`);
       // Give the callee time to lift the phone to their ear; speak at once if they say hello first.
@@ -182,7 +190,8 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
         });
         if (!current(a) || a.stopping || !a.live) return;
       }
-      if (config.live.greeting_enabled) a.live.instructions('Begin the call now in the configured language. Follow the opening and permission sequence in your original instructions. If no opening sequence was specified, introduce yourself as an AI assistant, state the purpose briefly, and listen.');
+      if (config.live.greeting_enabled && callLanguage === 'en') a.live.instructions('Begin the call now in English, even though your original instructions are written in Chinese: say the opening and permission sequence in English. If the callee replies in Chinese, switch to Chinese. Introduce yourself as an AI assistant, state the purpose briefly, and listen.');
+      else if (config.live.greeting_enabled) a.live.instructions('Begin the call now in the configured language. Follow the opening and permission sequence in your original instructions. If no opening sequence was specified, introduce yourself as an AI assistant, state the purpose briefly, and listen.');
       a.greeted = true;
     } catch { await stop(a, 'opening_context_failed'); }
   }

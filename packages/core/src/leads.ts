@@ -128,8 +128,20 @@ function prepare(raw: unknown, position: number): Prepared {
   return { fields, mobile_e164, status, attempts, max_attempts, extra, problems };
 }
 
+export type CallLanguage = "zh" | "en";
+
+/**
+ * The language a call is made in. The agent speaks Chinese or English, so Chinese stays Chinese and every other
+ * language a lead is suggested (Malay included) is called in English. Nothing given means "as before": null.
+ */
+export function callLanguage(raw: unknown): CallLanguage | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return /^(zh|cn|cmn|chinese|mandarin|中文|华语|華語|汉语|漢語)/i.test(raw.trim()) ? "zh" : "en";
+}
+
 /** The leads sent in a request body: one lead object, an array of leads, or `{ "leads": [...] }`. */
 export function leadItems(body: unknown): unknown[] {
+  if (body === undefined || body === null) return [];
   if (Array.isArray(body)) return body;
   if (body && typeof body === "object" && Array.isArray((body as { leads?: unknown }).leads)) return (body as { leads: unknown[] }).leads;
   return [body];
@@ -171,6 +183,68 @@ export class LeadBook {
   get(id: string): Lead | undefined {
     const row = this.db.prepare("SELECT * FROM leads WHERE id=?").get(id) as Row | undefined;
     return row ? toLead(row) : undefined;
+  }
+
+  /**
+   * Changes the fields that were sent and keeps every other field as it is. A value that cannot be used is never
+   * refused: the old value is kept (or the text is corrected) and the reason is written in the lead's `problems`.
+   * `null` clears a field. Returns the lead after the change, or undefined when there is no such lead.
+   */
+  update(id: string, patch: unknown): Lead | undefined {
+    const row = this.db.prepare("SELECT * FROM leads WHERE id=?").get(id) as Row | undefined;
+    if (!row) return undefined;
+    if (!patch || typeof patch !== "object" || Array.isArray(patch)) return toLead(row);
+    const body = { ...(patch as Record<string, unknown>) };
+    const notes: string[] = [];
+    for (const key of ["lead_id", "created_at", "updated_at", "problems", "duplicate_of", "mobile_e164"]) delete body[key];
+
+    // The calling record: set directly, never mixed into `extra`.
+    const record: Record<"last_attempt_at" | "next_attempt_at" | "last_call_id" | "last_outcome", string | null> = {
+      last_attempt_at: row.last_attempt_at, next_attempt_at: row.next_attempt_at, last_call_id: row.last_call_id, last_outcome: row.last_outcome,
+    };
+    for (const key of Object.keys(record) as (keyof typeof record)[]) {
+      if (!(key in body)) continue;
+      const value = body[key]; delete body[key];
+      if (value === null || value === undefined || value === "") { record[key] = null; continue; }
+      const text = typeof value === "string" ? value.trim() : String(value);
+      record[key] = text.slice(0, 400);
+      if (text.length > 400) notes.push(`${key} was longer than 400 characters; cut to fit`);
+    }
+
+    // Values that cannot be used keep what the lead already has.
+    if ("status" in body && body.status !== null && body.status !== "" && !(LEAD_STATUSES as readonly string[]).includes(String(body.status).trim().toLowerCase())) {
+      notes.push(`status "${String(body.status).slice(0, 40)}" is not a known status; kept ${row.status}`); delete body.status;
+    }
+    for (const [key, low, high] of [["attempts", 0, 1000], ["max_attempts", 1, 50]] as const) {
+      if (!(key in body) || body[key] === null || body[key] === undefined) { delete body[key]; continue; }
+      const n = Number(body[key]);
+      if (!Number.isInteger(n) || n < low || n > high) { notes.push(`${key} was not a whole number from ${low} to ${high}; kept ${row[key]}`); delete body[key]; }
+    }
+    if (typeof body.external_ref === "string" && body.external_ref.trim() && body.external_ref.trim() !== row.external_ref) {
+      const taken = this.db.prepare("SELECT id FROM leads WHERE external_ref=? AND id<>?").get(body.external_ref.trim(), id);
+      if (taken) { notes.push("external_ref is already used by another lead; kept the old one"); delete body.external_ref; }
+    }
+
+    const merged: Record<string, unknown> = {
+      external_ref: row.external_ref, name: row.name, company: row.company, suggested_language: row.suggested_language, address: row.address,
+      mobile_number: row.mobile_number, email: row.email, call_script: row.call_script, source: row.source, notes: row.notes,
+      status: row.status, attempts: row.attempts, max_attempts: row.max_attempts, ...parseJson<Record<string, unknown>>(row.extra, {}), ...body,
+    };
+    const lead = prepare(merged, 0);
+    let duplicate_of = row.duplicate_of;
+    if (lead.fields.mobile_number !== row.mobile_number) {
+      duplicate_of = lead.mobile_e164
+        ? (this.db.prepare("SELECT id FROM leads WHERE mobile_e164=? AND id<>? ORDER BY created_at, rowid LIMIT 1").get(lead.mobile_e164, id) as { id: string } | undefined)?.id ?? null
+        : null;
+    }
+    const problems = [...lead.problems, ...(duplicate_of ? [`same mobile number as lead ${duplicate_of}; stored as a duplicate`] : []), ...notes];
+    this.db.prepare(`UPDATE leads SET external_ref=@external_ref,name=@name,company=@company,suggested_language=@suggested_language,address=@address,
+      mobile_number=@mobile_number,mobile_e164=@mobile_e164,email=@email,call_script=@call_script,status=@status,attempts=@attempts,max_attempts=@max_attempts,
+      last_attempt_at=@last_attempt_at,next_attempt_at=@next_attempt_at,last_call_id=@last_call_id,last_outcome=@last_outcome,source=@source,notes=@notes,
+      duplicate_of=@duplicate_of,extra=@extra,problems=@problems,updated_at=@updated_at WHERE id=@id`)
+      .run({ id, ...lead.fields, mobile_e164: lead.mobile_e164, status: lead.status, attempts: lead.attempts, max_attempts: lead.max_attempts, ...record,
+        duplicate_of, extra: lead.extra, problems: JSON.stringify(problems), updated_at: this.now().toISOString() });
+    return this.get(id);
   }
 
   /** Deletes one lead for good and returns it as it was, or undefined when there is no such lead. */

@@ -58,6 +58,14 @@ export async function createBridgeServer(options: BridgeServerOptions) {
   const activeTargets = () => config.targets.filter(t => t.enabled && config.channels[t.channel].enabled);
   const app = Fastify({ logger: false, bodyLimit: 64 * 1024, maxParamLength: 2048, // signed call links are long
     ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  // An empty body sent with a JSON Content-Type (common from scripts doing DELETE/GET) means "no body",
+  // not a bad request. Everything else is parsed by Fastify's own JSON parser.
+  const jsonParser = app.getDefaultJsonParser('error', 'ignore');
+  app.removeContentTypeParser('application/json');
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    if (typeof body !== 'string' || body.trim() === '') return done(null, undefined);
+    jsonParser(request, body, done);
+  });
   const agents = new WeakMap<FastifyRequest, AgentCredential>();
   let closing = false;
   app.addHook('onClose', async () => { closing = true; });
@@ -151,8 +159,9 @@ export async function createBridgeServer(options: BridgeServerOptions) {
     return reply.code(202).send(result.call);
   });
   // A website visitor asked for a call: one WhatsApp call to the number they typed. Operator token only, so scoped agents cannot use it.
-  app.post<{ Body: { request_ref: string; phone: string; name?: string; company?: string } }>('/v1/visitor-calls', {
-    schema: { body: Type.Object({ request_ref: RefSchema, phone: Type.String({ maxLength: 40 }), name: Type.Optional(Type.String({ maxLength: 400 })), company: Type.Optional(Type.String({ maxLength: 400 })) }, { additionalProperties: false }), response: { 202: CallStatusSchema } },
+  // `language` is optional: zh calls in Chinese; any other language (a lead's "ms" for example) is called in English; none = as before.
+  app.post<{ Body: { request_ref: string; phone: string; name?: string; company?: string; language?: unknown } }>('/v1/visitor-calls', {
+    schema: { body: Type.Object({ request_ref: RefSchema, phone: Type.String({ maxLength: 40 }), name: Type.Optional(Type.String({ maxLength: 400 })), company: Type.Optional(Type.String({ maxLength: 400 })), language: Type.Optional(Type.Unknown()) }, { additionalProperties: false }), response: { 202: CallStatusSchema } },
   }, async (request, reply) => {
     try {
       const result = store.createVisitorCall(request.body, {
@@ -183,6 +192,11 @@ export async function createBridgeServer(options: BridgeServerOptions) {
   });
   app.get<{ Params: { lead_id: string } }>('/v1/leads/:lead_id', async (request, reply) => {
     const lead = store.leads.get(request.params.lead_id);
+    return lead ?? reply.code(404).send({ error: 'lead_not_found' });
+  });
+  // Changes only the fields sent (status, attempts, call record, details...). Bad values are kept out and labeled, never refused.
+  app.patch<{ Params: { lead_id: string } }>('/v1/leads/:lead_id', { bodyLimit: 2 * 1024 * 1024 }, async (request, reply) => {
+    const lead = store.leads.update(request.params.lead_id, request.body);
     return lead ?? reply.code(404).send({ error: 'lead_not_found' });
   });
   app.delete<{ Params: { lead_id: string } }>('/v1/leads/:lead_id', async (request, reply) => {

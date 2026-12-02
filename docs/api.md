@@ -54,7 +54,7 @@ Disabling remote management applies to Settings/Connections/account paths for co
 
 ## Website visitor calls
 
-`POST /v1/visitor-calls` (operator token only; scoped agent credentials are refused) places one WhatsApp call to a number a website visitor typed. It needs `visitor_calls` in the configuration and a paired WhatsApp session with a configured target, whose session it reuses. Body: `request_ref` (idempotency reference), `phone` (E.164, `+60123456789`), and at least one of `name` or `company`. Returns `202` with the call status.
+`POST /v1/visitor-calls` (operator token only; scoped agent credentials are refused) places one WhatsApp call to a number a website visitor typed. It needs `visitor_calls` in the configuration and a paired WhatsApp session with a configured target, whose session it reuses. Body: `request_ref` (idempotency reference), `phone` (E.164, `+60123456789`), and at least one of `name` or `company`. Optional `language` (for example a lead's `suggested_language`): `zh`/Chinese calls in Chinese; **any other language, Malay included, is called in English** (the agent speaks Chinese or English); leaving it out keeps the agent's normal behaviour. The call is told the language in its briefing and in its opening instruction; the agent's script text is not changed. Returns `202` with the call status.
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
@@ -91,6 +91,15 @@ curl -X POST https://<host>/v1/leads -H "Authorization: Bearer $TOKEN" -H "Conte
 ```
 
 `GET /v1/leads?status=&limit=&before=` lists leads newest first (`limit` 1–500, default 100; pass `next_before` from the previous page as `before`). `GET /v1/leads/:lead_id` returns one lead or `404 lead_not_found`.
+
+`PATCH /v1/leads/:lead_id` changes only the fields sent and returns the lead after the change (`404 lead_not_found` when there is none). It takes the same fields as `POST`, plus the calling record: `last_attempt_at`, `next_attempt_at`, `last_call_id`, `last_outcome`. `null` clears a field. Nothing is refused: a value that cannot be used keeps the lead's old value and the reason is added to `problems` (for example `status "hot" is not a known status; kept new`, `external_ref is already used by another lead; kept the old one`). `lead_id`, `created_at`, `updated_at`, `problems`, `duplicate_of` and `mobile_e164` are set by VoxDock and ignored if sent; changing `mobile_number` re-reads `mobile_e164` and `duplicate_of`. An empty body changes nothing. Example, after a call that rang out:
+
+```bash
+curl -X PATCH https://<host>/v1/leads/$LEAD_ID -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"status":"no_answer","attempts":1,"last_call_id":"<call_id>","last_outcome":"ring_timeout","last_attempt_at":"2026-12-02T08:05:00Z"}'
+```
+
+`DELETE /v1/leads/:lead_id` deletes one lead and returns it as it was. A request that sends `Content-Type: application/json` with an empty body (common from scripts) is treated as having no body.
 
 `DELETE /v1/leads/:lead_id` deletes that one lead for good and returns `{ deleted: true, lead }` with the lead as it was, or `404 lead_not_found`. It cannot be undone. Other leads whose `duplicate_of` named it keep that id.
 
