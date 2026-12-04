@@ -190,7 +190,7 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
         });
         if (!current(a) || a.stopping || !a.live) return;
       }
-      if (config.live.greeting_enabled && callLanguage === 'en') a.live.instructions('Begin the call now in English, even though your original instructions are written in Chinese: say the opening and permission sequence in English. If the callee replies in Chinese, switch to Chinese. Introduce yourself as an AI assistant, state the purpose briefly, and listen.');
+      if (config.live.greeting_enabled && callLanguage === 'en') a.live.instructions('Begin the call now in English, even though your original instructions are written in Chinese: say the opening and permission sequence in English. If the callee replies in Chinese, switch to Chinese. If no opening sequence was specified, introduce yourself as an AI assistant, state the purpose briefly, and listen.');
       else if (config.live.greeting_enabled) a.live.instructions('Begin the call now in the configured language. Follow the opening and permission sequence in your original instructions. If no opening sequence was specified, introduce yourself as an AI assistant, state the purpose briefly, and listen.');
       a.greeted = true;
     } catch { await stop(a, 'opening_context_failed'); }
