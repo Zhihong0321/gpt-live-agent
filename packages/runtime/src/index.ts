@@ -453,6 +453,49 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
     if (config.visitor_calls && config.channels.whatsapp.enabled && !hasWhatsAppTarget)
       await connectTarget({ id: 'whatsapp-outgoing', channel: 'whatsapp', account_ref: config.channels.whatsapp.account_ref ?? 'whatsapp-owner', principal_ref: 'outgoing-only', enabled: true }, '');
   }
+  // A call left "uncertain" (the platform lost track of it) would otherwise block every later call until someone
+  // reconciled it by hand. Once it is older than the longest possible call, it is recorded as ended and labelled
+  // unconfirmed (reason auto_closed_unconfirmed); the old link is reconnected, and a fresh WhatsApp link only
+  // reports ready after it has checked that the platform holds no call. Nothing is ever redialled.
+  const staleUncertainMs = (config.calling.ring_timeout_seconds + config.calling.max_call_seconds) * 1000 + 120_000;
+  function recycle(voice: VoiceDriver, providerRef: string | undefined): void {
+    const owner = [...routes.entries()].find(([id, route]) => id !== 'visitor' && route.voice === voice);
+    // Already replaced, e.g. after a link fault: the fault path already asked it to hang up, and the new link made its own check.
+    if (!owner) return;
+    // Taken out of service at once, so no new call can be placed on the stuck link.
+    for (const [id, route] of [...routes.entries()]) if (route.voice === voice) routes.delete(id);
+    readyChannels.delete(owner[1].target.channel);
+    console.warn(`channel_reconnect=${owner[1].target.channel} after=auto_closed_unconfirmed`);
+    void (async () => {
+      if (providerRef) await deadline(voice.end(providerRef), 5000).catch(() => {});
+      await deadline(voice.close(), 5000).catch(() => {});
+      retryTarget(owner[1].target, owner[1].peerId, 0);
+    })();
+  }
+  function sweepStaleUncertain(): void {
+    if (closing || disposed) return;
+    let calls: CallStatus[] = [];
+    try { calls = store.listCalls(); } catch { return; }
+    const now = Date.now();
+    for (const call of calls) {
+      try {
+        if (call.state !== 'uncertain') continue;
+        const created = Date.parse(call.created_at);
+        if (!Number.isFinite(created) || now - created <= staleUncertainMs) continue;
+        const a = active?.callId === call.call_id ? active : undefined;
+        store.transition(call.call_id, 'ended', { reason: 'auto_closed_unconfirmed' });
+        console.warn(`call_auto_closed=${call.call_id} was=${call.reason ?? 'unknown'}`);
+        if (!a) continue;
+        clearMedia(a); a.stopping = true; finishLive(a);
+        if (active === a) active = undefined;
+        recycle(a.route.voice, a.providerRef);
+      } catch (error) {
+        console.warn(`call_auto_close_failed=${call.call_id} ${error instanceof Error ? error.message : String(error)}`.slice(0, 300));
+      }
+    }
+  }
+  const sweepTimer = setInterval(sweepStaleUncertain, 30_000);
+  sweepTimer.unref();
   const outbox = backend ? new OutboxWorker(backend, store, config.events.retry_deadline_hours) : undefined;
   const outboxAbort = new AbortController();
   let outboxFlight: Promise<unknown> | undefined;
@@ -472,7 +515,7 @@ export async function createRuntime(options: { config: BridgeConfig; store: Call
     async close() {
       closing = true;
       for (const timer of retryTimers) clearTimeout(timer); retryTimers.clear();
-      clearInterval(outboxTimer); outboxAbort.abort();
+      clearInterval(outboxTimer); clearInterval(sweepTimer); outboxAbort.abort();
       if (active) await stop(active, 'shutdown', true);
       const cleanup = await Promise.allSettled([...routes.values()].map(route => deadline(route.voice.close(), 5000)));
       await Promise.allSettled([...finalizing].flatMap(a => a.finalized ? [a.finalized] : []));

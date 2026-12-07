@@ -17,7 +17,7 @@ A platform termination acknowledgment is signaling evidence, not proof of the re
 
 ## Recovery and availability
 
-No automatic redial occurs. An uncertain call retains capacity and blocks new calls until its external state is reconciled. Stop the service before offline reconciliation, independently verify termination, then follow [state and recovery](state-and-recovery.md).
+No automatic redial occurs. An uncertain call retains capacity and blocks new calls until its external state is reconciled, or until it is older than ring timeout + longest call + 2 minutes: the runtime then records it as ended with reason `auto_closed_unconfirmed` and reconnects its link, which checks that the platform holds no call before calling resumes. To reconcile sooner, stop the service before offline reconciliation, independently verify termination, then follow [state and recovery](state-and-recovery.md).
 
 WaCalls termination query deadlines do not bound every native cleanup operation. Upstream Pion close/configuration calls are synchronous; behavior during a native cleanup stall remains unvalidated. A process exit, timeout or cancelled HTTP request is not evidence that the handset call ended.
 

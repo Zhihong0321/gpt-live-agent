@@ -19,6 +19,7 @@ Current architecture choices and their operating consequences. Platform validati
 | Separate WaCalls process and small PCM patch | Reuse the pinned upstream protocol core. Authenticate call-bound media while keeping the upstream REST interface private. This is not an upstream-provided PCM WebSocket API. |
 | Persistent FFmpeg resampling | Use an existing audio implementation for Telegram 48↔24 kHz conversion. Bound streams and cleanup; avoid custom interpolation or spawning a process per frame. |
 | No automatic reconnect/redial to recover a call | A missing acknowledgment can hide a completed external side effect. Keep uncertain identity and reconcile instead of creating a duplicate call. |
+| Auto-close of stale uncertain calls (2026-12-07) | A single `platform_worker_failed` call froze an account for the rest of the day, twice in one week. Once an uncertain call is older than ring timeout + longest call + 2 minutes, the runtime records it as `ended` with reason `auto_closed_unconfirmed` (still marked `had_uncertain_state`), reconnects its link, and the fresh link only reports ready after its own check that the platform holds no call. The lead is never redialled. |
 | Source distribution and operator-local builds | Platform interoperability and restore/endurance validation remain limited. Original-code MIT licensing is distinct from native dependency redistribution. |
 
 ## Packaging provenance
