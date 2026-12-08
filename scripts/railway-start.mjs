@@ -82,6 +82,7 @@ function stop(code) {
   stopping = true;
   for (const child of children) child.kill('SIGTERM');
   for (const { child } of extra.values()) child?.kill('SIGTERM');
+  leadCaller?.kill('SIGTERM');
   setTimeout(() => process.exit(code), 3000).unref();
 }
 for (const child of children) {
@@ -138,5 +139,22 @@ function startNewTenants() {
 }
 startNewTenants();
 setInterval(startNewTenants, 10000).unref();
+// Daily lead calling (scripts/lead-caller.mjs): reads /data/lead-caller.json; with no file it only waits.
+// If it stops it is restarted on its own; it never takes the service down.
+let leadCaller;
+function runLeadCaller() {
+  if (stopping) return;
+  leadCaller = spawn('node', ['scripts/lead-caller.mjs', `http://127.0.0.1:${port}`, join(data, 'lead-caller.json')], { env, stdio: 'inherit' });
+  let restarted = false;
+  const again = reason => {
+    if (restarted || stopping) return;
+    restarted = true;
+    console.error(`lead-caller: stopped (${reason}), restarting in 30 s`);
+    setTimeout(runLeadCaller, 30000).unref();
+  };
+  leadCaller.on('error', error => again(error?.message ?? 'spawn error'));
+  leadCaller.on('exit', code => again(`exit ${code}`));
+}
+runLeadCaller();
 process.on('SIGTERM', () => stop(0));
 process.on('SIGINT', () => stop(0));

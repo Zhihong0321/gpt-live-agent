@@ -51,3 +51,7 @@ Stop the service before local mutation commands. Verify the external platform ha
 ## Local control-service smoke
 
 Run `node --import tsx scripts/smoke-control.mts` with Node 24 after installing the locked workspace dependencies. It creates a temporary private instance, runs the executable CLI, starts and restarts the actual disabled-channel runtime on a free loopback port, and checks authentication, exclusive process ownership, pause and clean shutdown. The script removes its temporary data, prints no token values, and passes no platform or Live credentials to child processes. It requires local socket binding permission and never calls a platform or paid API.
+
+## Daily lead calling (Railway deployment)
+
+`scripts/railway-start.mjs` also runs `scripts/lead-caller.mjs`, restarting it if it stops. It reads `/data/lead-caller.json` every minute; with no file it does nothing. The file lists the accounts (name, URL path, token file), the daily windows in the given time zone (for example `[["10:00","12:00"],["13:00","17:30"]]`) and the rest between calls (`rest_seconds`, default 240 to 480). Inside a window each account calls its next lead that is still `new` and never tried, one at a time, and updates the lead afterwards. A lead is called once; an unclear result is never redialled. Results are appended to the `log` file (default `/data/campaign/dialer-log.jsonl`). Delete or edit the file to stop or change the schedule; no restart is needed.
